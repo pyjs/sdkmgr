@@ -45,7 +45,7 @@ def test_insecure_redirect_is_not_requested(tmp_path, mock_http):
     assert len(visited) == 1
 
 
-@pytest.mark.parametrize("status,count", [(404, 1), (403, 1), (429, 3), (503, 3)])
+@pytest.mark.parametrize("status,count", [(404, 1), (403, 1), (618, 1), (429, 3), (503, 3)])
 def test_retry_policy(tmp_path, mock_http, status, count):
     visited = []
 
@@ -57,6 +57,42 @@ def test_retry_policy(tmp_path, mock_http, status, count):
     with pytest.raises(SDKError, match="Could not download"):
         download.fetch("https://example.org/sdk", tmp_path / "sdk")
     assert len(visited) == count
+
+
+@pytest.mark.parametrize("always_expired", [False, True])
+def test_expired_github_asset_refreshes_original_redirect(tmp_path, mock_http, always_expired):
+    release = "https://github.com/org/tool/releases/download/v1/checksums?download=1"
+    signed = "https://release-assets.githubusercontent.com/file"
+    origins = []
+    assets = []
+
+    def handler(request):
+        if request.url.host == "github.com":
+            origins.append(request.url)
+            token = "expired" if always_expired or str(request.url) == release else "fresh"
+            return httpx.Response(302, headers={"location": f"{signed}?signature={token}"})
+        assets.append(str(request.url))
+        if request.url.params["signature"] == "expired":
+            return httpx.Response(618)
+        return httpx.Response(200, content=b"checksums")
+
+    mock_http(handler)
+    target = tmp_path / "checksums"
+    if always_expired:
+        target.write_bytes(b"previous")
+        with pytest.raises(SDKError, match="618"):
+            download.fetch(release, target)
+        assert target.read_bytes() == b"previous"
+        assert len(origins) == 3
+        assert assets == [signed + "?signature=expired"] * 3
+    else:
+        download.fetch(release, target)
+        assert target.read_bytes() == b"checksums"
+        assert len(origins) == 2
+        assert assets == [signed + "?signature=expired", signed + "?signature=fresh"]
+    assert str(origins[0]) == release
+    assert len(set(origins)) == len(origins)
+    assert all(url.params["download"] == "1" for url in origins)
 
 
 def test_timeout_is_retried(tmp_path, mock_http):

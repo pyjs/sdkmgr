@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Refresh expired redirects when downloading assets from GitHub releases.
+
 ## 0.3.1 — 2026-10-19
 
 - Retry transient Windows access and sharing errors when publishing the
